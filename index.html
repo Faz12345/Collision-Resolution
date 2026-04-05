@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Fix #10: replaced placeholder CSS comment with real styles -->
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: #f0f4f8;
+            color: #2d3748;
+            min-height: 100vh;
+        }
+
+        /* Modal */
+        .modal {
+            position: fixed; inset: 0;
+            background: rgba(0,0,0,0.5);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background: #fff;
+            border-radius: 12px;
+            padding: 2rem 2.5rem;
+            width: 100%; max-width: 380px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+        }
+        .modal-content h2 { margin-bottom: 1.5rem; font-size: 1.4rem; }
+
+        /* Form elements */
+        input, select, textarea {
+            width: 100%;
+            padding: 0.6rem 0.8rem;
+            border: 1px solid #cbd5e0;
+            border-radius: 6px;
+            font-size: 0.95rem;
+            margin-bottom: 0.75rem;
+            transition: border-color 0.2s;
+        }
+        input:focus, select:focus, textarea:focus {
+            outline: none; border-color: #4299e1;
+        }
+
+        /* Buttons */
+        .btn {
+            display: inline-block;
+            padding: 0.55rem 1.2rem;
+            border: none; border-radius: 6px;
+            font-size: 0.9rem; font-weight: 600;
+            cursor: pointer; transition: opacity 0.2s;
+        }
+        .btn:hover { opacity: 0.85; }
+        .btn-success { background: #48bb78; color: #fff; }
+        .btn-danger  { background: #fc8181; color: #fff; }
+        .btn-primary { background: #4299e1; color: #fff; }
+
+        /* Status bar */
+        .api-status {
+            position: fixed; top: 0; right: 0;
+            padding: 0.4rem 1rem;
+            font-size: 0.8rem; font-weight: 600;
+            background: #ecc94b; color: #744210;
+            border-radius: 0 0 0 8px;
+        }
+        .api-status.ok    { background: #9ae6b4; color: #276749; }
+        .api-status.error { background: #fed7d7; color: #9b2c2c; }
+
+        /* Main layout */
+        #mainApp { padding: 2rem; max-width: 1100px; margin: 0 auto; }
+        h1 { font-size: 1.8rem; margin-bottom: 1.5rem; }
+
+        /* Toast */
+        #toast {
+            position: fixed; bottom: 1.5rem; right: 1.5rem;
+            background: #2d3748; color: #fff;
+            padding: 0.75rem 1.25rem; border-radius: 8px;
+            font-size: 0.9rem; opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none; z-index: 9999;
+        }
+        #toast.show { opacity: 1; }
+    </style>
+    <title>SmileCare Dental Clinic</title>
+</head>
+<body>
+
+<!-- Login Modal -->
+<div id="loginModal" class="modal" style="display: flex;">
+    <div class="modal-content">
+        <h2>🔐 Admin Login</h2>
+        <input type="text" id="username" placeholder="Username" required>
+        <input type="password" id="password" placeholder="Password" required>
+        <button class="btn btn-success" style="width:100%" onclick="doLogin()">Login</button>
+        <p id="loginError" style="color:#e53e3e;margin-top:0.5rem;font-size:0.85rem;"></p>
+    </div>
+</div>
+
+<!-- Main App -->
+<div id="mainApp" style="display: none;">
+    <div class="api-status" id="apiStatus">🔌 Connecting…</div>
+    <h1>🦷 SmileCare Dental Clinic</h1>
+    <button class="btn btn-danger" onclick="logout()" style="margin-bottom:1rem;">Logout</button>
+
+    <div id="appContent">
+        <p style="color:#718096;">Loading data…</p>
+    </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+    const API_BASE = '/api';
+    let token    = localStorage.getItem('access_token');
+    let userRole = localStorage.getItem('user_role');
+
+    // ── Helpers ──────────────────────────────────────────────
+    function toast(msg, isError = false) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.style.background = isError ? '#c53030' : '#2d3748';
+        el.classList.add('show');
+        setTimeout(() => el.classList.remove('show'), 3000);
+    }
+
+    function showLogin() {
+        document.getElementById('loginModal').style.display = 'flex';
+        document.getElementById('mainApp').style.display = 'none';
+    }
+
+    function logout() {
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('user_role');
+        token = null; userRole = null;
+        showLogin();
+    }
+
+    // ── API client ────────────────────────────────────────────
+    const apiClient = {
+        async request(endpoint, options = {}) {
+            const controller = new AbortController();
+            const timeoutId  = setTimeout(() => controller.abort(), 10000);
+
+            const config = {
+                signal: controller.signal,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`,
+                    ...options.headers
+                },
+                ...options
+            };
+
+            try {
+                const response = await fetch(`${API_BASE}${endpoint}`, config);
+                clearTimeout(timeoutId);
+
+                if (response.status === 401) {
+                    localStorage.removeItem('access_token');
+                    localStorage.removeItem('user_role');
+                    showLogin();
+                    throw new Error('Session expired — please log in again.');
+                }
+
+                if (!response.ok) {
+                    const err = await response.json().catch(() => ({}));
+                    throw new Error(err.error || `HTTP ${response.status}`);
+                }
+
+                return await response.json();
+
+            } catch (error) {
+                clearTimeout(timeoutId);
+                // Fix #11: AbortError (timeout) was previously swallowed silently.
+                // Now it's converted into a meaningful error that callers can handle.
+                if (error.name === 'AbortError') {
+                    throw new Error('Request timed out. Please check your connection.');
+                }
+                throw error;
+            }
+        }
+    };
+
+    // ── Auth ──────────────────────────────────────────────────
+    async function doLogin() {
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+        document.getElementById('loginError').textContent = '';
+        try {
+            const data = await apiClient.request('/login', {
+                method: 'POST',
+                body: JSON.stringify({ username, password })
+            });
+            token    = data.access_token;
+            userRole = data.user.role;
+            localStorage.setItem('access_token', token);
+            localStorage.setItem('user_role', userRole);
+            document.getElementById('loginModal').style.display = 'none';
+            document.getElementById('mainApp').style.display = 'block';
+            loadData();
+        } catch (e) {
+            document.getElementById('loginError').textContent = e.message;
+        }
+    }
+
+    async function checkAuth() {
+        if (token) {
+            try {
+                await apiClient.request('/profile');
+                document.getElementById('loginModal').style.display = 'none';
+                document.getElementById('mainApp').style.display = 'block';
+                loadData();
+            } catch {
+                showLogin();
+            }
+        } else {
+            showLogin();
+        }
+    }
+
+    // ── Data loading ──────────────────────────────────────────
+    async function loadData() {
+        try {
+            const [patients, appointments] = await Promise.all([
+                apiClient.request('/patients'),
+                apiClient.request('/appointments')
+            ]);
+            renderApp(patients, appointments);
+        } catch (e) {
+            toast(e.message, true);
+            document.getElementById('appContent').innerHTML =
+                `<p style="color:#e53e3e;">Failed to load data: ${e.message}</p>`;
+        }
+    }
+
+    function renderApp(patients, appointments) {
+        document.getElementById('appContent').innerHTML = `
+            <h2 style="margin-bottom:0.75rem;">Patients (${patients.length})</h2>
+            <table style="width:100%;border-collapse:collapse;margin-bottom:2rem;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.1)">
+                <thead style="background:#ebf8ff;">
+                    <tr>${['Name','Email','Phone','Visits','Joined'].map(h=>`<th style="padding:0.6rem 1rem;text-align:left;font-size:0.85rem;">${h}</th>`).join('')}</tr>
+                </thead>
+                <tbody>
+                    ${patients.map(p => `<tr style="border-top:1px solid #e2e8f0;">
+                        <td style="padding:0.6rem 1rem;">${p.name}</td>
+                        <td style="padding:0.6rem 1rem;">${p.email}</td>
+                        <td style="padding:0.6rem 1rem;">${p.phone}</td>
+                        <td style="padding:0.6rem 1rem;">${p.visits}</td>
+                        <td style="padding:0.6rem 1rem;">${new Date(p.created_at).toLocaleDateString()}</td>
+                    </tr>`).join('')}
+                </tbody>
+            </table>
+
+            <h2 style="margin-bottom:0.75rem;">Appointments (${appointments.length})</h2>
+            <table style="width:100%;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.1)">
+                <thead style="background:#f0fff4;">
+                    <tr>${['Patient','Date','Time','Treatment','Status'].map(h=>`<th style="padding:0.6rem 1rem;text-align:left;font-size:0.85rem;">${h}</th>`).join('')}</tr>
+                </thead>
+                <tbody>
+                    ${appointments.map(a => `<tr style="border-top:1px solid #e2e8f0;">
+                        <td style="padding:0.6rem 1rem;">${a.patient_name}</td>
+                        <td style="padding:0.6rem 1rem;">${a.date}</td>
+                        <td style="padding:0.6rem 1rem;">${a.time}</td>
+                        <td style="padding:0.6rem 1rem;">${a.treatment}</td>
+                        <td style="padding:0.6rem 1rem;">
+                            <span style="padding:0.2rem 0.6rem;border-radius:999px;font-size:0.8rem;font-weight:600;
+                                background:${a.status==='confirmed'?'#c6f6d5':a.status==='cancelled'?'#fed7d7':'#fefcbf'};
+                                color:${a.status==='confirmed'?'#276749':a.status==='cancelled'?'#9b2c2c':'#744210'}">
+                                ${a.status}
+                            </span>
+                        </td>
+                    </tr>`).join('')}
+                </tbody>
+            </table>
+        `;
+    }
+
+    // ── Health check ──────────────────────────────────────────
+    async function checkAPIStatus() {
+        const el = document.getElementById('apiStatus');
+        try {
+            await fetch(`${API_BASE}/health`);
+            el.textContent = '✅ Connected';
+            el.className = 'api-status ok';
+        } catch {
+            el.textContent = '❌ API unreachable';
+            el.className = 'api-status error';
+        }
+    }
+
+    // ── Init ──────────────────────────────────────────────────
+    checkAuth();
+    checkAPIStatus();
+    setInterval(checkAPIStatus, 30000);
+</script>
+</body>
+</html>
